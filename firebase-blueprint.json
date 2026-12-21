@@ -1,0 +1,305 @@
+{
+  "entities": {
+    "ApiKeyRecord": {
+      "title": "ApiKeyRecord",
+      "description": "Metadata for an ABHI AI developer API key. Only the SHA-256 hash and masked display string are stored; raw secrets are never persisted.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the key owner."
+        },
+        "name": {
+          "type": "string",
+          "description": "Human-readable name for this API key (1-80 chars)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional description of where this API key is used (0-300 chars)."
+        },
+        "keyPrefix": {
+          "type": "string",
+          "enum": ["abhi_live_"],
+          "description": "Fixed ABHI AI API key prefix."
+        },
+        "maskedKey": {
+          "type": "string",
+          "description": "Masked representation shown after creation (e.g., abhi_live_••••abcd)."
+        },
+        "keyHash": {
+          "type": "string",
+          "description": "Lowercase 64-character SHA-256 hex digest of the raw API key."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "REVOKED"],
+          "description": "Key lifecycle state. REVOKED is terminal."
+        },
+        "totalRequests": {
+          "type": "integer",
+          "description": "Cumulative requests recorded for this key."
+        },
+        "requestsToday": {
+          "type": "integer",
+          "description": "Requests recorded for lastUsedDateKey."
+        },
+        "lastUsedDateKey": {
+          "type": "string",
+          "description": "UTC date key (YYYY-MM-DD) for requestsToday."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "lastUsedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp of last API usage."
+        },
+        "revokedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp when key was revoked."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "name",
+        "keyPrefix",
+        "maskedKey",
+        "keyHash",
+        "status",
+        "totalRequests",
+        "requestsToday",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApiKeyLimitRecord": {
+      "title": "ApiKeyLimitRecord",
+      "description": "Per-key sliding-window rate-limit counter updated inside an atomic Firestore transaction.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning developer."
+        },
+        "keyId": {
+          "type": "string",
+          "description": "Document ID of the associated apiKeys record."
+        },
+        "windowStartMs": {
+          "type": "integer",
+          "description": "Start epoch millisecond timestamp of the active 60-second window."
+        },
+        "requestCount": {
+          "type": "integer",
+          "description": "Number of requests used in the active window."
+        },
+        "limitPerMinute": {
+          "type": "integer",
+          "description": "Configured per-minute limit (1-30)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "keyId",
+        "windowStartMs",
+        "requestCount",
+        "limitPerMinute",
+        "updatedAt"
+      ]
+    },
+    "ApiUsageRecord": {
+      "title": "ApiUsageRecord",
+      "description": "Immutable API request telemetry record containing no raw API secrets or user message PII.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the key owner."
+        },
+        "keyId": {
+          "type": "string",
+          "description": "Associated apiKeys document ID."
+        },
+        "keyName": {
+          "type": "string",
+          "description": "Display name snapshot of the API key."
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Endpoint identifier (e.g., /api/v1/chat/completions)."
+        },
+        "statusCode": {
+          "type": "integer",
+          "description": "HTTP-equivalent status code (200, 400, 401, 429, 500)."
+        },
+        "success": {
+          "type": "boolean",
+          "description": "True when the request succeeded."
+        },
+        "latencyMs": {
+          "type": "integer",
+          "description": "Measured response latency in milliseconds."
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "UTC date key (YYYY-MM-DD)."
+        },
+        "sourceCount": {
+          "type": "integer",
+          "description": "Number of Knowledge Center reference sources matched."
+        },
+        "errorCode": {
+          "type": "string",
+          "description": "Optional short error category code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "keyId",
+        "keyName",
+        "endpoint",
+        "statusCode",
+        "success",
+        "latencyMs",
+        "dateKey",
+        "sourceCount",
+        "createdAt"
+      ]
+    },
+    "CloudKnowledgeDoc": {
+      "title": "CloudKnowledgeDoc",
+      "description": "Cloud-synced Knowledge Center reference entry shared by chat and API requests.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Entry title (1-120 chars)."
+        },
+        "topic": {
+          "type": "string",
+          "description": "Topic category (1-80 chars)."
+        },
+        "question": {
+          "type": "string",
+          "description": "Optional canonical question prompt."
+        },
+        "content": {
+          "type": "string",
+          "description": "Reference answer or extracted knowledge body (1-10000 chars)."
+        },
+        "sourceName": {
+          "type": "string",
+          "description": "Optional source filename or reference label."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "title",
+        "topic",
+        "content",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DeveloperSettings": {
+      "title": "DeveloperSettings",
+      "description": "Per-user API Developer Platform configuration preferences.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "rateLimitPerMinute": {
+          "type": "integer",
+          "description": "Per-key rate limit cap (1-30)."
+        },
+        "useCloudKnowledge": {
+          "type": "boolean",
+          "description": "Include cloud-synced abhiKnowledge entries in shared engine RAG."
+        },
+        "useLocalKnowledge": {
+          "type": "boolean",
+          "description": "Include on-device Knowledge Center records in shared engine RAG."
+        },
+        "customApiBaseUrl": {
+          "type": "string",
+          "description": "Optional user-supplied deployed endpoint base URL shown in docs snippets."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "rateLimitPerMinute",
+        "useCloudKnowledge",
+        "useLocalKnowledge",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/apiKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/ApiKeyRecord" },
+      "description": "User-owned ABHI AI API key hashes and metadata."
+    },
+    "/apiKeyLimits/{keyId}": {
+      "schema": { "$ref": "#/entities/ApiKeyLimitRecord" },
+      "description": "Per-key atomic rate-limit counters."
+    },
+    "/apiUsage/{usageId}": {
+      "schema": { "$ref": "#/entities/ApiUsageRecord" },
+      "description": "Immutable per-request usage logs without PII or raw keys."
+    },
+    "/abhiKnowledge/{docId}": {
+      "schema": { "$ref": "#/entities/CloudKnowledgeDoc" },
+      "description": "Cloud-synced Knowledge Center entries for the shared ABHI AI engine."
+    },
+    "/developerSettings/{userId}": {
+      "schema": { "$ref": "#/entities/DeveloperSettings" },
+      "description": "Per-user API Developer Dashboard settings."
+    }
+  }
+}

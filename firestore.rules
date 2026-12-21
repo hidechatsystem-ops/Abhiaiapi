@@ -1,0 +1,251 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data) || isValidTimestamp(data[field]);
+    }
+
+    function isValidSha256(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() >= 8 && dateKey.size() <= 16 && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidApiKey(data) {
+      return data.ownerUid is string && data.ownerUid == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             isOptionalString(data, 'description', 300) &&
+             data.keyPrefix is string && data.keyPrefix == 'abhi_live_' &&
+             data.maskedKey is string && data.maskedKey.size() >= 10 && data.maskedKey.size() <= 40 &&
+             data.maskedKey.matches('^abhi_live_.*$') &&
+             isValidSha256(data.keyHash) &&
+             data.status in ['ACTIVE', 'REVOKED'] &&
+             data.totalRequests is int && data.totalRequests >= 0 && data.totalRequests <= 1000000000 &&
+             data.requestsToday is int && data.requestsToday >= 0 && data.requestsToday <= 10000000 &&
+             (!( 'lastUsedDateKey' in data) || data.lastUsedDateKey == '' || isValidDateKey(data.lastUsedDateKey)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             isOptionalTimestamp(data, 'lastUsedAt') &&
+             isOptionalTimestamp(data, 'revokedAt');
+    }
+
+    function isValidApiKeyLimit(data, keyId) {
+      return data.ownerUid is string && data.ownerUid == request.auth.uid &&
+             data.keyId is string && data.keyId == keyId &&
+             data.windowStartMs is int && data.windowStartMs >= 0 &&
+             data.requestCount is int && data.requestCount >= 0 && data.requestCount <= 30 &&
+             data.limitPerMinute is int && data.limitPerMinute >= 1 && data.limitPerMinute <= 30 &&
+             data.requestCount <= data.limitPerMinute &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidApiUsage(data) {
+      return data.ownerUid is string && data.ownerUid == request.auth.uid &&
+             isValidId(data.keyId) &&
+             data.keyName is string && data.keyName.size() >= 1 && data.keyName.size() <= 80 &&
+             data.endpoint is string && data.endpoint.size() >= 1 && data.endpoint.size() <= 100 &&
+             data.statusCode is int && data.statusCode >= 100 && data.statusCode <= 599 &&
+             data.success is bool &&
+             data.latencyMs is int && data.latencyMs >= 0 && data.latencyMs <= 300000 &&
+             isValidDateKey(data.dateKey) &&
+             data.sourceCount is int && data.sourceCount >= 0 && data.sourceCount <= 50 &&
+             isOptionalString(data, 'errorCode', 80) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidCloudKnowledge(data) {
+      return data.ownerUid is string && data.ownerUid == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 80 &&
+             isOptionalString(data, 'question', 500) &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 10000 &&
+             isOptionalString(data, 'sourceName', 160) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeveloperSettings(data, userId) {
+      return data.ownerUid is string && data.ownerUid == userId && data.ownerUid == request.auth.uid &&
+             data.rateLimitPerMinute is int && data.rateLimitPerMinute >= 1 && data.rateLimitPerMinute <= 30 &&
+             data.useCloudKnowledge is bool &&
+             data.useLocalKnowledge is bool &&
+             isOptionalString(data, 'customApiBaseUrl', 240) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- 1. API KEYS (Owner-isolated, SHA-256 hash only, terminal REVOKED status) ---
+    match /apiKeys/{keyId} {
+      allow get: if isSignedIn() && isValidId(keyId) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(keyId) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'name', 'keyPrefix', 'maskedKey', 'keyHash',
+                         'status', 'totalRequests', 'requestsToday', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'name', 'description', 'keyPrefix', 'maskedKey', 'keyHash',
+                         'status', 'totalRequests', 'requestsToday', 'lastUsedDateKey',
+                         'createdAt', 'updatedAt', 'lastUsedAt', 'revokedAt'
+                       ]) &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().totalRequests == 0 &&
+                       incoming().requestsToday == 0 &&
+                       isValidApiKey(incoming());
+
+      // Action-based updates with terminal REVOKED lock
+      allow update: if isSignedIn() &&
+                       isValidId(keyId) &&
+                       isValidApiKey(incoming()) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().keyHash == existing().keyHash &&
+                       incoming().keyPrefix == existing().keyPrefix &&
+                       incoming().maskedKey == existing().maskedKey &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().status == 'ACTIVE' &&
+                       (
+                         // Action: Revoke key (terminal transition)
+                         (incoming().status == 'REVOKED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedAt', 'updatedAt'])) ||
+                         // Action: Record usage metrics
+                         (incoming().status == 'ACTIVE' &&
+                          incoming().totalRequests >= existing().totalRequests &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['totalRequests', 'requestsToday', 'lastUsedDateKey', 'lastUsedAt', 'updatedAt'])) ||
+                         // Action: Edit key metadata (name/description)
+                         (incoming().status == 'ACTIVE' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(keyId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // --- 2. PER-KEY RATE LIMIT COUNTERS (Atomic transaction updates) ---
+    match /apiKeyLimits/{keyId} {
+      allow get: if isSignedIn() && isValidId(keyId) && existing().ownerUid == request.auth.uid;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(keyId) &&
+                       incoming().keys().hasAll(['ownerUid', 'keyId', 'windowStartMs', 'requestCount', 'limitPerMinute', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'keyId', 'windowStartMs', 'requestCount', 'limitPerMinute', 'updatedAt']) &&
+                       isValidApiKeyLimit(incoming(), keyId) &&
+                       exists(/databases/$(database)/documents/apiKeys/$(keyId)) &&
+                       get(/databases/$(database)/documents/apiKeys/$(keyId)).data.ownerUid == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(keyId) &&
+                       isValidApiKeyLimit(incoming(), keyId) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().keyId == existing().keyId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['windowStartMs', 'requestCount', 'limitPerMinute', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(keyId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // --- 3. API USAGE TELEMETRY (Append-only, no message PII, no raw secrets) ---
+    match /apiUsage/{usageId} {
+      allow get: if isSignedIn() && isValidId(usageId) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(usageId) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'keyId', 'keyName', 'endpoint', 'statusCode',
+                         'success', 'latencyMs', 'dateKey', 'sourceCount', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'keyId', 'keyName', 'endpoint', 'statusCode',
+                         'success', 'latencyMs', 'dateKey', 'sourceCount', 'errorCode', 'createdAt'
+                       ]) &&
+                       isValidApiUsage(incoming()) &&
+                       exists(/databases/$(database)/documents/apiKeys/$(incoming().keyId)) &&
+                       get(/databases/$(database)/documents/apiKeys/$(incoming().keyId)).data.ownerUid == request.auth.uid;
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(usageId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // --- 4. CLOUD-SYNCED KNOWLEDGE CENTER ---
+    match /abhiKnowledge/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(docId) &&
+                       incoming().keys().hasAll(['ownerUid', 'title', 'topic', 'content', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'title', 'topic', 'question', 'content', 'sourceName', 'createdAt', 'updatedAt']) &&
+                       isValidCloudKnowledge(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(docId) &&
+                       isValidCloudKnowledge(incoming()) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'topic', 'question', 'content', 'sourceName', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(docId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // --- 5. DEVELOPER SETTINGS ---
+    match /developerSettings/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['ownerUid', 'rateLimitPerMinute', 'useCloudKnowledge', 'useLocalKnowledge', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'rateLimitPerMinute', 'useCloudKnowledge', 'useLocalKnowledge', 'customApiBaseUrl', 'createdAt', 'updatedAt']) &&
+                       isValidDeveloperSettings(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidDeveloperSettings(incoming(), userId) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['rateLimitPerMinute', 'useCloudKnowledge', 'useLocalKnowledge', 'customApiBaseUrl', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+  }
+}
