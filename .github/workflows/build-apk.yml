@@ -39,6 +39,8 @@ jobs:
             echo "Using google-services.json from repository secrets."
           else
             echo "::warning::GOOGLE_SERVICES_JSON secret not set. Firebase features will not work in this APK."
+            mkdir -p app/src/main/res/values
+            printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<resources>' '    <string name="default_web_client_id" translatable="false">NOT_CONFIGURED</string>' '</resources>' > app/src/main/res/values/ci_fallback.xml
           fi
 
       - name: Create debug keystore
